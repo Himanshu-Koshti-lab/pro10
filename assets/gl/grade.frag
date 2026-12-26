@@ -1,7 +1,7 @@
 uniform sampler2D uSrc, uSoft, uBokeh;
-uniform float uP[18];
+uniform float uP[17];
 uniform vec3 uBand[8];
-uniform vec3 uShadow, uHigh, uMono, uGlow;
+uniform vec3 uShadow, uHigh, uGlow;
 uniform float uSeed;
 #define EV uP[0]
 #define TEMP uP[1]
@@ -20,7 +20,6 @@ uniform float uSeed;
 #define VIGN uP[14]
 #define GLOW uP[15]
 #define SKIN uP[16]
-#define MONO uP[17]
 
 float hash(ivec2 p){
   uint h = uint(p.x)*1664525u + uint(p.y)*1013904223u + uint(uSeed)*69069u;
@@ -83,7 +82,6 @@ void main(){
   float ev = exp2(EV);
   vec3 p = toPerc(toLin(c)*wb*ev);
   float B = min(1., toPerc(vec3(luma(toLin(soft.rgb))*ev)).r);
-  if (MONO > 0.) p = mix(p, vec3(dot(p,uMono)), MONO);
 
   float L = min(luma(p),1.);
   float base = clamp(B, L-.10, L+.10);    // stay near the pixel's own tone across hard edges: no halos
@@ -95,7 +93,7 @@ void main(){
   if (CONTRAST >= 0.) p = mix(p, p*p*(3.-2.*p), CONTRAST);
   else p = mix(p, .5+(p-.5)*.6, -CONTRAST);
 
-  if (MONO < 1.) {
+  {
     vec3 h = hsv(p); L = luma(p);
     vec3 b = band(clamp(h.x,0.,359.99)) * smoothstep(.03,.22,h.y);
     float skin = 1.-.55*(1.-smoothstep(0.,26.,abs(h.x-24.)));

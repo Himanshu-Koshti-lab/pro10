@@ -33,27 +33,85 @@ final class PhotoSaver {
     private final StillRenderer renderer;
     private final ExecutorService one = Executors.newSingleThreadExecutor();
 
+    // long exposure in progress, touched only by the worker
+    private byte[] first;
+    private String trouble;
+    private int firstTurn;
+
     PhotoSaver(Context c, Host h, StillRenderer r) { ctx = c; host = h; renderer = r; }
 
-    void develop(final byte[] jpeg, final Shot s) {
+    /** A long exposure arrives frame by frame; jpeg may be null when the last one was lost. */
+    void develop(final byte[] jpeg, final Shot s, final boolean last) {
+        if (s.look.exposeMs == 0) { develop(jpeg, s); return; }
         one.execute(new Runnable() {
             @Override public void run() {
-                try {
-                    String note = null;
-                    try {
-                        filtered(jpeg, s);
-                        return;
-                    } catch (OutOfMemoryError e) {
-                        note = "Saved without the filter: the phone is low on memory.";
-                    } catch (Exception e) {
-                        note = "Saved without the filter: " + e.getMessage();
+                if (jpeg != null) {
+                    boolean start = first == null;
+                    if (start) { renderer.drop(); first = jpeg; trouble = null; }
+                    if (trouble == null) {
+                        try {
+                            if (start) firstTurn = turn(jpeg);
+                            renderer.add(decode(jpeg), firstTurn);
+                        }
+                        catch (OutOfMemoryError e) { trouble = "the phone is low on memory."; }
+                        catch (Exception e) { trouble = String.valueOf(e.getMessage()); }
                     }
-                    plain(jpeg, s, note);        // never lose the picture
-                } catch (Throwable e) {
-                    host.saveFailed("Photo not saved: " + e.getMessage());
                 }
+                if (!last) return;
+                byte[] keep = first;
+                first = null;
+                if (keep == null) { host.saveFailed("Photo not saved: the camera sent no picture."); return; }
+                if (trouble == null) { finish(keep, s); return; }
+                renderer.drop();
+                try { plain(keep, s, "Saved one frame without the filter: " + trouble); }
+                catch (Throwable e) { host.saveFailed("Photo not saved: " + e.getMessage()); }
             }
         });
+    }
+
+    private void develop(final byte[] jpeg, final Shot s) {
+        one.execute(new Runnable() { @Override public void run() { finish(jpeg, s); } });
+    }
+
+    private void finish(byte[] jpeg, Shot s) {
+        try {
+            String note = null;
+            try {
+                filtered(jpeg, s);
+                return;
+            } catch (OutOfMemoryError e) {
+                note = "Saved without the filter: the phone is low on memory.";
+            } catch (Exception e) {
+                note = "Saved without the filter: " + e.getMessage();
+            }
+            plain(jpeg, s, note);        // never lose the picture
+        } catch (Throwable e) {
+            host.saveFailed("Photo not saved: " + e.getMessage());
+        }
+    }
+
+    private Bitmap decode(byte[] jpeg) throws IOException {
+        BitmapFactory.Options op = new BitmapFactory.Options();
+        op.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, op);
+        int max = Math.min(renderer.maxSize(), 8192);
+        op.inSampleSize = 1;
+        while (Math.max(op.outWidth, op.outHeight) / op.inSampleSize > max) op.inSampleSize *= 2;
+        op.inJustDecodeBounds = false;
+        op.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, op);
+        if (b == null) throw new IOException("the camera sent an unreadable picture");
+        return b;
+    }
+
+    private static int turn(ExifInterface e) {
+        int o = e.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
+        return o == ExifInterface.ORIENTATION_ROTATE_90 ? 90 : o == ExifInterface.ORIENTATION_ROTATE_180 ? 180 : o == ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
+    }
+
+    private int turn(byte[] jpeg) throws IOException {
+        File f = new File(ctx.getCacheDir(), "frame.jpg");
+        try { write(f, jpeg); return turn(new ExifInterface(f.getPath())); } finally { f.delete(); }
     }
 
     private void filtered(byte[] jpeg, Shot s) throws Exception {
@@ -61,26 +119,14 @@ final class PhotoSaver {
         try {
             write(in, jpeg);
             ExifInterface src = new ExifInterface(in.getPath());
-            int o = src.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
-            int turn = o == ExifInterface.ORIENTATION_ROTATE_90 ? 90 : o == ExifInterface.ORIENTATION_ROTATE_180 ? 180 : o == ExifInterface.ORIENTATION_ROTATE_270 ? 270 : 0;
-            BitmapFactory.Options op = new BitmapFactory.Options();
-            op.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, op);
-            int max = Math.min(renderer.maxSize(), 8192);
-            op.inSampleSize = 1;
-            while (Math.max(op.outWidth, op.outHeight) / op.inSampleSize > max) op.inSampleSize *= 2;
-            op.inJustDecodeBounds = false;
-            op.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            Bitmap raw = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, op);
-            if (raw == null) throw new IOException("the camera sent an unreadable picture");
-            Bitmap done = renderer.render(raw, turn, s);
+            Bitmap done = s.look.exposeMs > 0 ? renderer.finish(s) : renderer.render(decode(jpeg), turn(src), s);
             FileOutputStream f = new FileOutputStream(out);
             try { done.compress(Bitmap.CompressFormat.JPEG, 96, f); } finally { f.close(); }
             Bitmap small = square(done);
             done.recycle();
             exif(src, out, s);
             Uri u = insert(out, s);
-            host.saved(u, small, s, renderer.nobody && !s.spotSet ? "No person found, so the background was not blurred. For things, pick Blur > Object and touch them." : null);
+            host.saved(u, small, s, renderer.nobody && !s.spotSet && !s.blurAuto ? "No person found, so the background was not blurred. For things, pick Blur > Object and touch them." : null);
         } finally {
             in.delete();
             out.delete();

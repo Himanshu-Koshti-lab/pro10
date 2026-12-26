@@ -74,7 +74,7 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         view = new HudView(this, this);
         hud = view.hud;
         hud.looks = looks;
-        hud.look = Math.max(0, Math.min(9, prefs.getInt("look", 0)));
+        hud.look = Math.max(0, Math.min(looks.length - 1, prefs.getInt("filter", Look.START)));
         hud.flash = prefs.getInt("flash", 0);
         hud.timer = prefs.getInt("timer", 0);
         hud.tapShoots = prefs.getBoolean("tapShoots", true);
@@ -202,6 +202,7 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         if (!amountTouched) hud.blurAmt = looks[hud.look].blurAmt;
         hud.spotShown = !spotSet || hud.panel;
         live.blurAmt = hud.blurAmt;
+        live.blurAuto = hud.blurChoice == 0;
         live.blur = hud.blurNow;
         view.invalidate();
     }
@@ -210,7 +211,7 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         live.look = looks[hud.look];
         camera.setLook(looks[hud.look]);
         applyBlur();
-        prefs.edit().putInt("look", hud.look).apply();
+        prefs.edit().putInt("filter", hud.look).apply();
         if (show) { view.banner(); view.announceForAccessibility(looks[hud.look].name); }
     }
 
@@ -222,7 +223,7 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
     }
 
     @Override public void swipe(int dir) {
-        hud.look = (hud.look + dir + 10) % 10;
+        hud.look = (hud.look + dir + looks.length) % looks.length;
         applyLook(true);
     }
 
@@ -279,6 +280,7 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         s.look = looks[hud.look];
         s.blur = hud.blurNow;
         s.blurAmt = hud.blurAmt;
+        s.blurAuto = hud.blurChoice == 0;
         s.spotX = live.spotX; s.spotY = live.spotY; s.spotR = live.spotR; s.spotSet = spotSet;
         s.deviceDeg = deviceDeg;
         s.settle = settle;
@@ -352,10 +354,16 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
 
     @Override public void shutter(final Shot s) {
         sound.play(MediaActionSound.SHUTTER_CLICK);
-        ui.post(new Runnable() { @Override public void run() { view.blink(); } });
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (s.look.exposeMs == 0) { view.blink(); return; }
+                view.expose(s.look.exposeMs);
+                view.toast("Hold still", s.look.exposeMs);
+            }
+        });
     }
 
-    @Override public void jpeg(byte[] data, Shot s) { saver.develop(data, s); }
+    @Override public void jpeg(byte[] data, Shot s, boolean last) { saver.develop(data, s, last); }
 
     @Override public void shotFailed(final String why) {
         ui.post(new Runnable() { @Override public void run() { finished(); if (why != null) view.toast(why, 3000); } });

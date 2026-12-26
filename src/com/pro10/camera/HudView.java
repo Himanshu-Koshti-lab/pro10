@@ -40,7 +40,8 @@ final class HudView extends View {
     };
 
     // animation clocks (uptime ms at which each one ends)
-    private long bannerEnd, toastEnd, blinkEnd, evEnd, focusStart, focusEnd;
+    private long bannerEnd, toastEnd, blinkEnd, evEnd, focusStart, focusEnd, exposeStart;
+    private int exposeMs;
     private float iconTarget;
 
     HudView(Context c, Actions a) { super(c); act = a; }
@@ -63,6 +64,7 @@ final class HudView extends View {
 
     void banner() { bannerEnd = now() + 1700; invalidate(); }
     void toast(String s, int ms) { hud.toast = s; toastEnd = now() + ms; announceForAccessibility(s); invalidate(); }
+    void expose(int ms) { exposeStart = now(); exposeMs = ms; invalidate(); }
     void blink() { blinkEnd = now() + 180; invalidate(); }
     void evChanged() { evEnd = now() + 1200; invalidate(); }
     void focusState(int s) {
@@ -92,11 +94,12 @@ final class HudView extends View {
         hud.evShow = ease(evEnd, t, 300);
         hud.focusA = ease(focusEnd, t, 250);
         hud.focusT = Math.min(1, (t - focusStart) / 260f);
+        hud.expose = exposeMs > 0 && t - exposeStart < exposeMs ? Math.max(.01f, (float) (t - exposeStart) / exposeMs) : 0;
         hud.spin = (t % 1100) * 360f / 1100;
         boolean turning = Math.abs(iconTarget - hud.iconDeg) > .5f;
         hud.iconDeg = turning ? hud.iconDeg + (iconTarget - hud.iconDeg) * .28f : iconTarget;
         hud.draw(c);
-        if (hud.bannerA > 0 || hud.toastA > 0 || hud.blink > 0 || hud.evShow > 0 || (hud.focusA > 0 && (hud.focusT < 1 || hud.focusA < 1)) || turning || hud.pending > 0)
+        if (hud.bannerA > 0 || hud.toastA > 0 || hud.blink > 0 || hud.evShow > 0 || hud.expose > 0 || (hud.focusA > 0 && (hud.focusT < 1 || hud.focusA < 1)) || turning || hud.pending > 0)
             postInvalidateOnAnimation();
     }
 
@@ -124,7 +127,7 @@ final class HudView extends View {
                 if (down == Hud.FINDER) postDelayed(longPress, 480);
                 if (down == Hud.SLIDER) slide(x);
                 if (down == Hud.SHUTTER) hud.press = 1;
-                if (down >= Hud.TILE && down < Hud.TILE + 10) hud.pressedTile = down - Hud.TILE;
+                if (down >= Hud.TILE && down < Hud.TILE + Hud.TILES) hud.pressedTile = down - Hud.TILE;
                 invalidate();
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -167,7 +170,7 @@ final class HudView extends View {
 
     private void tap(int k) {
         if (k != Hud.SLIDER && k != Hud.PANEL) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        if (k >= Hud.TILE && k < Hud.TILE + 10) act.tile(k - Hud.TILE);
+        if (k >= Hud.TILE && k < Hud.TILE + Hud.TILES) act.tile(k - Hud.TILE);
         else if (k >= Hud.LENS && k < Hud.LENS + 50) act.lens(k - Hud.LENS);
         else if (k >= Hud.TOP && k < Hud.TOP + 4) act.top(k - Hud.TOP);
         else if (k >= Hud.BLURSEG && k < Hud.BLURSEG + 4) act.blurChoice(k - Hud.BLURSEG);

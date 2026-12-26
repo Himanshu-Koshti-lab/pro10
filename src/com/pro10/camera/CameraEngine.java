@@ -35,13 +35,17 @@ final class CameraEngine {
         /** 0 searching, 1 focused, 2 could not focus, 3 back to automatic, 4 locked */
         void focus(int state);
         void shutter(Shot s);
-        void jpeg(byte[] data, Shot s);
+        /** A long exposure comes in many frames; data is null when the last one was lost. */
+        void jpeg(byte[] data, Shot s, boolean last);
         void shotFailed(String why);
         void cameraError(String why);
     }
 
     static final int FLASH_OFF = 0, FLASH_AUTO = 1, FLASH_ON = 2;
-    private static final int IDLE = 0, SETTLE = 1, PRECAPTURE = 2;
+    private static final int IDLE = 0, SETTLE = 1, PRECAPTURE = 2, EXPOSE = 3;
+    /** long exposure: at most and at least this many frames, each open for this long at most */
+    private static final int FRAMES = 24, MIN_FRAMES = 6;
+    private static final long FRAME_NS = 80000000L;
 
     private final CameraManager manager;
     private final Handler h;
@@ -76,6 +80,8 @@ final class CameraEngine {
     private long earliest, deadline;
     private boolean sawPre;
     private final ArrayDeque<Shot> inFlight = new ArrayDeque<Shot>();
+    private Shot exposing;              // long exposure in progress
+    private CaptureRequest frame;
 
     // latest measurements
     private long lastExp;
@@ -104,7 +110,8 @@ final class CameraEngine {
         h.post(new Runnable() {
             @Override public void run() {
                 running = false;
-                if (stage != IDLE) fire();          // the shutter was already pressed: take it now
+                if (stage == SETTLE || stage == PRECAPTURE) fire();          // the shutter was already pressed: take it now
+                cutShort();
                 if (inFlight.isEmpty()) close(); else h.postDelayed(lateClose, 900);
             }
         });
@@ -199,13 +206,14 @@ final class CameraEngine {
     private void close() {
         generation++;
         opening = false;
-        if (stage != IDLE) { stage = IDLE; want = null; host.shotFailed(null); }
-        while (inFlight.poll() != null) host.shotFailed(null);
+        if (stage == SETTLE || stage == PRECAPTURE) { stage = IDLE; want = null; host.shotFailed(null); }
         clearTouch();
         if (session != null) { try { session.close(); } catch (RuntimeException e) { /* already gone */ } session = null; }
         if (device != null) { device.close(); device = null; }
         if (reader != null) { reader.close(); reader = null; }
         if (preview != null) { preview.release(); preview = null; }
+        cutShort();
+        for (Shot s; (s = inFlight.poll()) != null; ) arrived(s, null, null);
     }
 
     private static String word(Exception e) { return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
@@ -256,7 +264,7 @@ final class CameraEngine {
     void pinch(final float factor) {
         h.post(new Runnable() {
             @Override public void run() {
-                if (set == null || session == null) return;
+                if (set == null || session == null || stage == EXPOSE) return;
                 float[] r = set.range.get(lens().id);
                 float z = Math.max(r[0], Math.min(r[1], zoom * factor));
                 // light up the button whose lens is in use
@@ -314,7 +322,8 @@ final class CameraEngine {
             int steps = Math.round((look.cameraEv + userEv) / step.floatValue());
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, Math.max(er.getLower(), Math.min(er.getUpper(), steps)));
         }
-        b.set(CaptureRequest.CONTROL_AE_LOCK, aeLocked);
+        b.set(CaptureRequest.CONTROL_AE_LOCK, aeLocked || exposing != null);
+        b.set(CaptureRequest.CONTROL_AWB_LOCK, exposing != null);
         b.set(CaptureRequest.CONTROL_AWB_MODE, has(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES, look.awb) ? look.awb : Look.AWB_AUTO);
         int af = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE;
         if (touchActive && canTouchFocus()) af = CaptureRequest.CONTROL_AF_MODE_AUTO;
@@ -438,7 +447,7 @@ final class CameraEngine {
     void shoot(final Shot s) {
         h.post(new Runnable() {
             @Override public void run() {
-                if (session == null || stage != IDLE) { host.shotFailed(session == null ? "The camera is still starting." : null); return; }
+                if (session == null || stage != IDLE) { host.shotFailed(session == null ? "The camera is still starting." : stage == EXPOSE ? "Still taking the long exposure." : null); return; }
                 want = s;
                 look = s.look;
                 s.flash = flash;
@@ -477,7 +486,7 @@ final class CameraEngine {
                 boolean afOk = touchActive ? touchDone : af == null || (af != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN && af != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN);
                 long t = now();
                 if (t >= earliest && ((aeOk && afOk) || t >= deadline)) {
-                    boolean fl = hasFlash() && (flash == FLASH_ON || (flash == FLASH_AUTO && lastAe == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED));
+                    boolean fl = want.look.exposeMs == 0 && hasFlash() && (flash == FLASH_ON || (flash == FLASH_AUTO && lastAe == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED));
                     if (!fl) fire();
                     else {
                         stage = PRECAPTURE;
@@ -501,56 +510,135 @@ final class CameraEngine {
         want = null;
         if (s == null) return;
         if (session == null || device == null) { host.shotFailed("The camera closed before the photo was taken."); return; }
+        if (s.look.exposeMs > 0) { stage = EXPOSE; exposing = s; repeat(); }      // hold brightness and colour for all frames
         try {
             CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
             b.addTarget(reader.getSurface());
             apply(b);
             Integer so = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
             b.set(CaptureRequest.JPEG_ORIENTATION, Rot.jpegOrientation(so == null ? 90 : so, s.deviceDeg, front));
-            b.set(CaptureRequest.JPEG_QUALITY, (byte) 98);
+            b.set(CaptureRequest.JPEG_QUALITY, (byte) (exposing == s ? 92 : 98));
             if (has(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY))
                 b.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
             int edge = s.look.crisp ? CaptureRequest.EDGE_MODE_HIGH_QUALITY : CaptureRequest.EDGE_MODE_FAST;
             if (has(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edge)) b.set(CaptureRequest.EDGE_MODE, edge);
             if (has(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
                 b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
-            if (!flashed) fastShutter(b, s.look);
             s.time = System.currentTimeMillis();
             s.front = front;
-            inFlight.add(s);
-            session.capture(b.build(), new CameraCaptureSession.CaptureCallback() {
-                @Override public void onCaptureStarted(CameraCaptureSession cs, CaptureRequest rq, long ts, long frame) { host.shutter(s); }
-                @Override public void onCaptureFailed(CameraCaptureSession cs, CaptureRequest rq, CaptureFailure f) {
-                    if (inFlight.remove(s)) host.shotFailed("The camera could not take that photo. Try again.");
-                }
-            }, h);
+            if (exposing == s) {
+                slowShutter(b);
+                if (!touchActive) once(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START);   // no refocusing halfway
+                frame = b.build();
+                s.begun = now();
+                s.until = s.begun + s.look.exposeMs;
+                nextFrame.run();
+            } else send(b.build(), s);
             if (flashed) once(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 2 /* CANCEL */);
         } catch (Exception e) {
-            inFlight.remove(s);
+            if (exposing == s) endExposure();
+            if (s.sent > 0) { s.sent--; s.out--; inFlight.remove(s); }
             host.shotFailed("The camera could not take that photo. " + word(e));
         }
     }
 
-    /** Action look: a fixed fast shutter with the ISO raised to match, unless the light is too low for it. */
-    private void fastShutter(CaptureRequest.Builder b, Look k) {
-        if (k.shutterNs <= 0 || lastExp <= k.shutterNs || lastIso <= 0) return;
-        if (!has(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, 1 /* MANUAL_SENSOR */)) return;
+    private void send(CaptureRequest q, final Shot s) throws Exception {
+        final boolean first = s.sent == 0;
+        s.sent++; s.out++;
+        inFlight.add(s);
+        session.capture(q, new CameraCaptureSession.CaptureCallback() {
+            @Override public void onCaptureStarted(CameraCaptureSession cs, CaptureRequest rq, long ts, long no) { if (first) host.shutter(s); }
+            @Override public void onCaptureFailed(CameraCaptureSession cs, CaptureRequest rq, CaptureFailure f) {
+                if (inFlight.remove(s)) arrived(s, null, "The camera could not take that photo. Try again.");
+            }
+        }, h);
+    }
+
+    /** One picture of a shot came back, or was lost (data = null). */
+    private void arrived(Shot s, byte[] data, String why) {
+        s.out--;
+        if (data != null) s.got++;
+        if (s == exposing && wantsMore(s)) {
+            if (data != null) host.jpeg(data, s, false);
+            nextFrame.run();
+            return;
+        }
+        boolean last = s.out == 0;
+        if (last && s == exposing) endExposure();
+        if (data != null) host.jpeg(data, s, last);
+        else if (last && s.got > 0) host.jpeg(null, s, true);
+        else if (last) host.shotFailed(why);
+    }
+
+    // ---------------------------------------------------------------- long exposure
+
+    /*
+     * A phone has no filter to put in front of the lens, and a shutter that stays open for seconds would turn a bright
+     * scene white. So the time is split into many frames of normal brightness, which StillRenderer adds up.
+     */
+
+    private static boolean wantsMore(Shot s) { return s.sent < FRAMES && (s.sent < MIN_FRAMES || now() < s.until); }
+
+    /** Keeps three frames on their way and spreads them evenly over the time. */
+    private final Runnable nextFrame = new Runnable() {
+        @Override public void run() {
+            h.removeCallbacks(this);
+            Shot s = exposing;
+            if (s == null) return;
+            try {
+                while (wantsMore(s) && s.out < 3) {
+                    long wait = s.begun + (long) s.sent * s.look.exposeMs / FRAMES - now();
+                    if (wait > 0) { h.postDelayed(this, wait); return; }
+                    send(frame, s);
+                }
+            } catch (Exception e) {
+                if (inFlight.remove(s)) s.out--;
+                s.sent = FRAMES;                    // the camera is in trouble: finish with what is there
+            }
+            if (s.out == 0 && !wantsMore(s)) finishExposure(s);
+        }
+    };
+
+    private void finishExposure(Shot s) {
+        endExposure();
+        if (s.got > 0) host.jpeg(null, s, true); else host.shotFailed("The camera could not take that photo. Try again.");
+    }
+
+    /** No more frames; the photo is made from the ones already taken. */
+    private void cutShort() {
+        Shot s = exposing;
+        if (s == null) return;
+        s.sent = FRAMES;
+        if (s.out == 0) finishExposure(s);
+    }
+
+    private void endExposure() {
+        exposing = null;
+        frame = null;
+        h.removeCallbacks(nextFrame);
+        if (stage == EXPOSE) stage = IDLE;
+        try { if (session != null && !touchActive) once(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL); } catch (Exception e) { /* repeat() below recovers */ }
+        repeat();
+    }
+
+    /** Lowest ISO and the longest time that keep the brightness: smoother movement, less noise. */
+    private void slowShutter(CaptureRequest.Builder b) {
+        b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);       // never the flash
+        if (lastExp <= 0 || lastIso <= 0 || !has(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, 1 /* MANUAL_SENSOR */)) return;
         Range<Integer> ir = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         if (ir == null) return;
-        long[] v = shutterPlan(lastExp, lastIso, k.shutterNs, Math.min(ir.getUpper(), 3200));
+        long[] v = slowPlan(lastExp, lastIso, ir.getLower(), FRAME_NS);
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
         b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, v[0]);
-        b.set(CaptureRequest.SENSOR_SENSITIVITY, (int) Math.max(ir.getLower(), v[1]));
+        b.set(CaptureRequest.SENSOR_SENSITIVITY, (int) v[1]);
         if (BOOST != null && lastBoost != 100) b.set(BOOST, lastBoost);
     }
 
-    /** Same brightness, shorter time. Returns {exposure ns, iso}. */
-    static long[] shutterPlan(long exp, int iso, long target, int maxIso) {
-        maxIso = Math.max(maxIso, iso);
+    /** Same brightness, longer time. Returns {exposure ns, iso}. */
+    static long[] slowPlan(long exp, int iso, int minIso, long maxExp) {
         double light = (double) exp * iso;
-        double needIso = light / target;
-        if (needIso <= maxIso) return new long[]{target, Math.round(needIso)};
-        return new long[]{Math.min(exp, Math.round(light / maxIso)), maxIso};
+        long t = Math.max(exp, Math.min(maxExp, Math.round(light / minIso)));
+        return new long[]{t, Math.max(minIso, Math.round(light / t))};
     }
 
     private final ImageReader.OnImageAvailableListener onImage = new ImageReader.OnImageAvailableListener() {
@@ -569,7 +657,7 @@ final class CameraEngine {
                 if (im != null) im.close();
             }
             Shot s = inFlight.poll();
-            if (s != null) { if (data != null) host.jpeg(data, s); else host.shotFailed("The photo could not be read."); }
+            if (s != null) arrived(s, data, "The photo could not be read.");
             if (!running && inFlight.isEmpty()) { h.removeCallbacks(lateClose); close(); }
         }
     };

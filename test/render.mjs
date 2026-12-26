@@ -26,7 +26,7 @@ const res=await pg.evaluate(async({S,looks,src,ab,n,o})=>{
  for(const l of looks){ if(o.only&&!o.only.includes(l.name)) continue;
   const mode=o.mode??l.blur, amt=o.amt??l.amt; const bu=L=>{gl.uniform1i(L('uBlurMode'),mode); gl.uniform1f(L('uBlurAmt'),amt); gl.uniform4f(L('uSpot'),...(o.spot||[.5,.5,.18]),W/H);};
   if(mode){ draw('pre',b0,false,{uSrc:src8},bu); gl.bindTexture(gl.TEXTURE_2D,b0.t); gl.generateMipmap(gl.TEXTURE_2D); const z=L=>{bu(L);gl.uniform2f(L('uBSize'),bw,bh);}; draw('bokeh',b1,false,{uSrc:b0,uFull:src8},z); draw('fill',b2,false,{uSrc:b1},z);}
-  draw('grade',null,true,{uSrc:src8,uSoft:s1,uBokeh:b2},L=>{bu(L); gl.uniform1fv(L('uP'),l.p); gl.uniform3fv(L('uBand'),l.band); gl.uniform3fv(L('uShadow'),l.shadow); gl.uniform3fv(L('uHigh'),l.high); gl.uniform3fv(L('uMono'),l.mono); gl.uniform3fv(L('uGlow'),l.glow); gl.uniform1f(L('uSeed'),7);});
+  draw('grade',null,true,{uSrc:src8,uSoft:s1,uBokeh:b2},L=>{bu(L); gl.uniform1fv(L('uP'),l.p); gl.uniform3fv(L('uBand'),l.band); gl.uniform3fv(L('uShadow'),l.shadow); gl.uniform3fv(L('uHigh'),l.high); gl.uniform3fv(L('uGlow'),l.glow); gl.uniform1f(L('uSeed'),7);});
   outs.push([l.name,cv.toDataURL('image/jpeg',.93)]);
  } return outs;
 },{S,looks,src:'data:image/png;base64,'+fs.readFileSync(img).toString('base64'),ab,n:+n,o});
