@@ -1,4 +1,5 @@
 out/
 *.keystore
+*.keystore.pass
 *.jks
 *.idsig
