@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-/** Draws the camera live with the chosen look, keeps the ten filter tiles moving and finds the person for the blur. */
+/** Draws the camera live with the chosen look, keeps the filter tiles moving and finds the person for the blur. */
 final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAvailableListener {
     interface Host {
         void redraw();
@@ -23,7 +23,10 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
     }
     interface SurfaceReady { void ready(SurfaceTexture st); }
 
-    static final int TILE_W = 156, TILE_H = 136;
+    static final int TILE_W = 156, TILE_H = 208;
+    private static final int TOON = 900, TOON_TILE = 312;
+    /** share of each new frame in the ND preview: about half a second of trail */
+    private static final float TRAIL = .06f;
 
     private final Host host;
     private final Look[] looks;
@@ -34,6 +37,7 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
     // written by the UI
     volatile Look look;
     volatile int blur;
+    volatile boolean blurAuto;
     volatile float blurAmt = .5f, spotX = .5f, spotY = .5f, spotR = .18f;
     volatile int deviceDeg;
 
@@ -44,11 +48,12 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
     private boolean dead;
     private final float[] stm = new float[16];
     private int camW, camH;
-    private Pipeline.Target full, tile, tiny;
+    private Pipeline.Target full, tile, tiny, stat, trail;
+    private boolean trailing, measured;
     private final Pipeline.Frame frame = new Pipeline.Frame();
     private int maskTex, maskDeg, nextTile;
     private float fade;                 // blur strength eases in and out as a person appears
-    private ByteBuffer tileBuf, tinyBuf;
+    private ByteBuffer tileBuf, tinyBuf, statBuf;
 
     // segmentation worker
     private Thread worker;
@@ -82,7 +87,7 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
                 st.setOnFrameAvailableListener(LiveView.this);
                 camW = Math.min(w, h);
                 camH = Math.max(w, h);
-                hasFrame = false;
+                hasFrame = trailing = measured = false;
                 cb.ready(st);
             }
         });
@@ -95,8 +100,8 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
         pipe.reset();
         if (st != null) { st.release(); st = null; }
         oes = maskTex = 0;
-        full = tile = tiny = null;
-        hasFrame = dead = false;
+        full = tile = tiny = stat = trail = null;
+        hasFrame = dead = trailing = measured = false;
         done = null;
     }
 
@@ -128,6 +133,8 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
 
     /** Everything after the camera frame has landed in "full". */
     void draw() {
+        Look k = look;
+        if (k.exposeMs > 0) smear(); else trailing = false;
         Pipeline.mipmap(full.tex);
         frameNo++;
         int mode = blur, deg = deviceDeg;
@@ -152,13 +159,43 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
         f.spot[0] = c[0]; f.spot[1] = c[1]; f.spot[2] = spotR;
         f.spot[3] = deg % 180 == 0 ? (float) f.w / f.h : (float) f.h / f.w;
 
+        if (!measured || frameNo % 8 == 0) measure(f);
+        if (k.toon) f.tex = pipe.toon(f, TOON, 0);
         pipe.prepare(f);
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
         GLES30.glViewport(0, 0, viewW, viewH);
-        pipe.grade(f, look, Pipeline.ID);
+        pipe.grade(f, k, Pipeline.ID);
+        f.tex = full.tex;
 
         if (frameNo % 3 == 0) drawTile(f);
         if (frameNo < 4) Pipeline.check("preview");
+    }
+
+    /** ND preview: moving things leave a trail, as they will in the photo. */
+    private void smear() {
+        if (trail == null || trail.w != full.w || trail.h != full.h) {
+            Pipeline.free(trail);
+            trail = Pipeline.target(full.w, full.h, true, false);
+            trailing = false;
+        }
+        pipe.expose(full.tex, Pipeline.ID, trail, trailing ? TRAIL : 1);
+        pipe.reveal(trail, Pipeline.ID, full);
+        trailing = true;
+    }
+
+    private void measure(Pipeline.Frame f) {
+        if (stat == null) {
+            stat = Pipeline.target(AutoTone.W, AutoTone.H, false, false);
+            statBuf = ByteBuffer.allocateDirect(AutoTone.W * AutoTone.H * 4).order(ByteOrder.nativeOrder());
+        }
+        pipe.copy(f.tex, Pipeline.ID, stat);
+        statBuf.position(0);
+        GLES30.glReadPixels(0, 0, AutoTone.W, AutoTone.H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, statBuf);
+        byte[] a = new byte[AutoTone.W * AutoTone.H * 4];
+        statBuf.position(0);
+        statBuf.get(a);
+        AutoTone.ease(f.auto, AutoTone.measure(a), measured ? .35f : 1);
+        measured = true;
     }
 
     void setTestSize(int vw, int vh, int cw, int ch) {
@@ -177,6 +214,7 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
         nextTile = (nextTile + 1) % looks.length;
         int keep = f.blur;
         f.blur = Look.BLUR_OFF;
+        if (looks[i].toon) f.tex = pipe.toon(f, TOON_TILE, 1);
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, tile.fbo);
         GLES30.glViewport(0, 0, TILE_W, TILE_H);
         // centre crop of the portrait frame, first row = top
@@ -184,6 +222,7 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
         float[] m = {1, 0, 0, 0, 0, -part, 0, 0, 0, 0, 1, 0, 0, .5f + part / 2, 0, 1};
         pipe.grade(f, looks[i], m);
         f.blur = keep;
+        f.tex = full.tex;
         tileBuf.position(0);
         GLES30.glReadPixels(0, 0, TILE_W, TILE_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, tileBuf);
         tileBuf.position(0);
@@ -255,7 +294,7 @@ final class LiveView implements GLSurfaceView.Renderer, SurfaceTexture.OnFrameAv
                 Result r = new Result();
                 r.ab = Pipeline.floats(gm.ab);
                 r.deg = deg;
-                r.found = MaskMath.coverage(keep) >= MaskMath.MIN_PERSON;
+                r.found = MaskMath.coverage(keep) >= MaskMath.enough(blurAuto);
                 done = r;
             } finally {
                 synchronized (lock) { busy = false; }

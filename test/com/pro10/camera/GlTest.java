@@ -24,7 +24,7 @@ public class GlTest {
   // full 12 MP
   { BufferedImage big=new BufferedImage(4000,3000,2); big.createGraphics().drawImage(turn(up,270),0,0,4000,3000,null); Shot s=new Shot(); s.look=L[4]; s.blur=1; s.blurAmt=.6f; long n=System.nanoTime(); Bitmap b=r.render(new Bitmap(big),90,s); System.out.printf("12 MP -> %dx%d in %.1f s on the software GPU%n",b.getWidth(),b.getHeight(),(System.nanoTime()-n)/1e9); jpg(b.im,out+"12mp.jpg"); }
   // live preview, same context
-  final Bitmap[] tiles=new Bitmap[10]; final int[] person={-9}; LiveView lv=new LiveView(new LiveView.Host(){ public void redraw(){} public void tile(int i,Bitmap b){tiles[i]=b;} public void person(int s){person[0]=s; System.out.println("  person state "+s);} public void glFailed(String w){throw new RuntimeException(w);} },L,sh,seg());
+  final Bitmap[] tiles=new Bitmap[L.length]; final int[] person={-9}; LiveView lv=new LiveView(new LiveView.Host(){ public void redraw(){} public void tile(int i,Bitmap b){tiles[i]=b;} public void person(int s){person[0]=s; System.out.println("  person state "+s);} public void glFailed(String w){throw new RuntimeException(w);} },L,sh,seg());
   lv.onSurfaceCreated(null,null); int vw=720,vh=960; int fb=Pipeline.target(vw,vh,false,false).fbo; android.opengl.Shim0.fb=fb;
   lv.setTestSize(vw,vh,1080,1440);
   for(int dev:new int[]{0,90}) { BufferedImage disp=dev==0?up:null; BufferedImage scene=up; if(dev==90){ // phone turned clockwise: upright photo is landscape; make a landscape scene with the person in it
@@ -32,8 +32,11 @@ public class GlTest {
     lv.deviceDeg=dev; lv.look=L[1]; lv.blur=1; lv.blurAmt=.6f; int src=tex(disp); long n=0; for(int f=0;f<24;f++){ lv.pipe().copy(src,Pipeline.FLIP_Y,lv.fullTarget()); if(f==20)n=System.nanoTime(); lv.draw(); Thread.sleep(60);} Pipeline.check("live"); BufferedImage shot=read(fb,vw,vh,true); jpg(shot,out+"live"+dev+".jpg");
     // saved photo of the same moment must match what the preview showed
     Shot s=new Shot(); s.look=L[1]; s.blur=1; s.blurAmt=.6f; s.deviceDeg=dev; Bitmap b=r.render(new Bitmap(argb(scene)),0,s); System.out.printf("dev %d preview vs photo diff %.2f / 255%n",dev,diff(shot,turn(b.im,(360-dev)%360))); GLES20.glDeleteTextures(1,new int[]{src},0); }
-  BufferedImage sheet=new BufferedImage(LiveView.TILE_W*5,LiveView.TILE_H*2,2); for(int i=0;i<10;i++) sheet.createGraphics().drawImage(tiles[i].im,i%5*LiveView.TILE_W,i/5*LiveView.TILE_H,null); ImageIO.write(sheet,"png",new File(out+"tiles.png"));
-  System.exit(0);
+  // every filter: the saved photo must match what the preview showed
+  lv.deviceDeg=0; int all=tex(up); boolean good=true; lv.look=L[Look.START]; lv.blur=0; for(int f=0;f<48;f++){ lv.pipe().copy(all,Pipeline.FLIP_Y,lv.fullTarget()); lv.draw(); }  // let Auto Tone settle on this scene
+  for(Look l:L){ lv.look=l; lv.blur=0; for(int f=0;f<4;f++){ lv.pipe().copy(all,Pipeline.FLIP_Y,lv.fullTarget()); lv.draw(); } Shot s=new Shot(); s.look=l; double d=diff(read(fb,vw,vh,true),r.render(new Bitmap(argb(up)),0,s).im); good&=d<4; System.out.printf("%-10s preview vs photo diff %.2f / 255%n",l.name,d); } System.out.println(good?"ALL PASSED":"FAILED");
+  BufferedImage sheet=new BufferedImage(LiveView.TILE_W*5,LiveView.TILE_H,2); for(int i=0;i<L.length;i++) sheet.createGraphics().drawImage(tiles[i].im,i*LiveView.TILE_W,0,null); ImageIO.write(sheet,"png",new File(out+"tiles.png"));
+  System.exit(good?0:1);
  }
  static double detail(BufferedImage b,float u,float v){ int cx=(int)(u*b.getWidth()),cy=(int)(v*b.getHeight()),n=b.getWidth()/12; double s=0; int k=0; for(int y=cy-n;y<cy+n;y++)for(int x=cx-n;x<cx+n;x++){ if(x<1||y<1||x>=b.getWidth()-1||y>=b.getHeight()-1)continue; int p=b.getRGB(x,y)>>8&255; s+=Math.abs(2*p-(b.getRGB(x+1,y)>>8&255)-(b.getRGB(x-1,y)>>8&255)); k++; } return s/k; }
  static int tex(BufferedImage i){ int[] t=new int[1]; GLES20.glGenTextures(1,t,0); GLES20.glActiveTexture(0x84C0); GLES20.glBindTexture(0xDE1,t[0]); Pipeline.params(0xDE1,false); GLUtils.texImage2D(0xDE1,0,new Bitmap(i),0); return t[0]; }

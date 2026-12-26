@@ -16,6 +16,7 @@ final class Hud {
     static final int NONE = 0, FINDER = 1, TILE = 100, LENS = 200, TOP = 300, BLURSEG = 400, SLIDER = 500, SHUTTER = 501, FLIP = 502, THUMB = 503, PANEL = 504, MESSAGE = 505;
     static final int BG = 0xFF0B0C0E, TEXT = 0xFFF4F1EA, DIM = 0xFFA3A5AC, SURFACE = 0xFF1B1D21, OK = 0xFF8BF0A4, BAD = 0xFFFF7466;
     static final String[] BLUR_NAMES = {"Auto", "Off", "Person", "Object"};
+    static final int TILES = 5;
 
     // ---- state
     Look[] looks;
@@ -27,11 +28,12 @@ final class Hud {
     int lens;
     float zoomLabel = 1;
     boolean zoomExact = true;
-    Bitmap[] tiles = new Bitmap[10];
+    Bitmap[] tiles = new Bitmap[TILES];
     Bitmap thumb;
     int pending;
     String info = "", message, messageButton, toast;
     float toastA, bannerA, blink, press, spin, iconDeg;
+    float expose;                            // long exposure done so far, 0..1
     float focusX, focusY, focusA, focusT;
     int focusState = 3, countdown, pressedTile = -1;
     float evShow, ev;
@@ -42,7 +44,7 @@ final class Hud {
     int w, h;
     float d = 1;
     final RectF finder = new RectF(), slider = new RectF(), panelBox = new RectF(), shutter = new RectF(), flip = new RectF(), thumbBox = new RectF(), msgBtn = new RectF();
-    final RectF[] tile = new RectF[10], top = new RectF[4], seg = new RectF[4];
+    final RectF[] tile = new RectF[TILES], top = new RectF[4], seg = new RectF[4];
     RectF[] lensBox = {};
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), t = new Paint(Paint.ANTI_ALIAS_FLAG), bmp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -52,7 +54,7 @@ final class Hud {
     private final Typeface bold = Typeface.create("sans-serif-medium", Typeface.NORMAL), plain = Typeface.create("sans-serif", Typeface.NORMAL);
 
     Hud() {
-        for (int i = 0; i < 10; i++) tile[i] = new RectF();
+        for (int i = 0; i < TILES; i++) tile[i] = new RectF();
         for (int i = 0; i < 4; i++) { top[i] = new RectF(); seg[i] = new RectF(); }
     }
 
@@ -65,18 +67,18 @@ final class Hud {
         y += dp(50);
         float bottom = h - Math.max(dp(10), Math.min(insetBottom, dp(24)));
         float fh = w * 4f / 3;
-        // everything under the picture needs about 214 dp; on squat screens the picture gives way
-        float need = dp(214);
+        // everything under the picture needs about 182 dp; on squat screens the picture gives way
+        float need = dp(182);
         if (y + fh + need > bottom) fh = Math.max(dp(200), bottom - need - y);
         float fw = Math.min(w, fh * 3 / 4);
         finder.set((w - fw) / 2, y, (w + fw) / 2, y + fh);
         float rowH = dp(82), gap = dp(6), side = dp(8);
-        float ty = finder.bottom + dp(8), th = Math.min(dp(76), (bottom - rowH - ty - gap - dp(4)) / 2), tw = (w - 2 * side - 4 * gap) / 5;
-        for (int i = 0; i < 10; i++) {
-            float x = side + (i % 5) * (tw + gap), yy = ty + (i / 5) * (th + gap);
-            tile[i].set(x, yy, x + tw, yy + th);
+        float ty = finder.bottom + dp(8), th = Math.min(dp(96), bottom - rowH - ty - dp(4)), tw = (w - 2 * side - (TILES - 1) * gap) / TILES;
+        for (int i = 0; i < TILES; i++) {
+            float x = side + i * (tw + gap);
+            tile[i].set(x, ty, x + tw, ty + th);
         }
-        float cy = (tile[9].bottom + dp(4) + bottom) / 2, sr = dp(36);
+        float cy = (tile[0].bottom + dp(4) + bottom) / 2, sr = dp(36);
         shutter.set(w / 2f - sr, cy - sr, w / 2f + sr, cy + sr);
         float b = dp(24), fx = w * .84f, tx = w * .16f;
         flip.set(fx - b, cy - b, fx + b, cy + b);
@@ -109,7 +111,7 @@ final class Hud {
 
     private int hitBars(float x, float y) {
         for (int i = 0; i < 4; i++) if (top[i].contains(x, y)) return TOP + i;
-        for (int i = 0; i < 10; i++) if (tile[i].contains(x, y)) return TILE + i;
+        for (int i = 0; i < TILES; i++) if (tile[i].contains(x, y)) return TILE + i;
         if (near(shutter, x, y, 8)) return SHUTTER;
         if (near(flip, x, y, 12)) return FLIP;
         if (near(thumbBox, x, y, 12)) return THUMB;
@@ -142,7 +144,7 @@ final class Hud {
 
         drawTop(c, accent);
         if (message == null) drawFinder(c, accent); else drawMessage(c, accent);
-        for (int i = 0; i < 10; i++) drawTile(c, i);
+        for (int i = 0; i < TILES; i++) drawTile(c, i);
         drawBottom(c, accent);
     }
 
@@ -365,8 +367,12 @@ final class Hud {
 
     private void drawBottom(Canvas c, int accent) {
         float x = shutter.centerX(), y = shutter.centerY(), rad = shutter.width() / 2;
-        line(accent, 3.5f);
+        line(expose > 0 ? alpha(accent, .25f) : accent, 3.5f);
         c.drawCircle(x, y, rad - dp(2), p);
+        if (expose > 0) {                        // the ring fills while the long exposure runs
+            r.set(x - rad + dp(2), y - rad + dp(2), x + rad - dp(2), y + rad - dp(2));
+            c.drawArc(r, -90, 360 * expose, false, line(accent, 5));
+        }
         c.drawCircle(x, y, (rad - dp(8)) * (1 - .12f * press), fill(countdown > 0 ? BAD : TEXT));
 
         // last photo

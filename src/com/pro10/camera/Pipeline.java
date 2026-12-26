@@ -25,7 +25,11 @@ final class Pipeline {
         final float[] spot = {.5f, .5f, .18f, .75f};
         int mask;                      // guided filter coefficients, 0 = none
         int seed;
+        final float[] auto = new float[Look.COUNT];   // what AutoTone added, used by looks that ask for it
     }
+
+    /** Buffers of the anime drawing for one size. */
+    private static final class Toon { Target flow1, flow2, paint, ink; }
 
     static final float[] ID = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     static final float[] FLIP_Y = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
@@ -43,6 +47,8 @@ final class Pipeline {
     private final Shaders shaders;
     private final HashMap<String, Prog> progs = new HashMap<String, Prog>();
     private Target soft1, soft2, pre, bok, fill;
+    private Toon[] toons = new Toon[2];
+    private final float[] params = new float[Look.COUNT];
     private int emptyMask, forW, forH;
 
     Pipeline(Shaders s) { shaders = s; }
@@ -51,6 +57,7 @@ final class Pipeline {
     void reset() {
         progs.clear();
         soft1 = soft2 = pre = bok = fill = null;
+        toons = new Toon[2];
         emptyMask = forW = forH = 0;
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
@@ -203,6 +210,95 @@ final class Pipeline {
         quad(p, matrix);
     }
 
+    // ---------------------------------------------------------------- long exposure
+
+    /** Adds a frame to a long exposure. weight = share of the new frame in the result, 1 starts over. */
+    void expose(int tex, float[] matrix, Target sum, float weight) {
+        Prog p = use("lin");
+        into(sum);
+        bind(p, "uSrc", 0, tex);
+        if (weight < 1) {
+            GLES30.glEnable(GLES30.GL_BLEND);
+            GLES30.glBlendColor(0, 0, 0, weight);
+            GLES30.glBlendFunc(GLES30.GL_CONSTANT_ALPHA, GLES30.GL_ONE_MINUS_CONSTANT_ALPHA);
+        }
+        quad(p, matrix);
+        GLES30.glDisable(GLES30.GL_BLEND);
+    }
+
+    /** Turns the collected light back into an ordinary picture. */
+    void reveal(Target sum, float[] matrix, Target dst) {
+        Prog p = use("perc");
+        into(dst);
+        bind(p, "uSrc", 0, sum.tex);
+        quad(p, matrix);
+    }
+
+    // ---------------------------------------------------------------- anime
+
+    /** Redraws the frame as a cartoon, "side" pixels on its short side. Slot 0 = picture, 1 = tile. Returns a mipmapped texture. */
+    int toon(Frame f, int side, int slot) {
+        float s = Math.min(1f, (float) side / Math.min(f.w, f.h));
+        int w = Math.round(f.w * s), h = Math.round(f.h * s);
+        Toon t = toons[slot];
+        if (t == null || t.ink.w != w || t.ink.h != h) {
+            if (t != null) { free(t.flow1); free(t.flow2); free(t.paint); free(t.ink); }
+            t = toons[slot] = new Toon();
+            t.flow1 = target(w / 2, h / 2, true, false);
+            t.flow2 = target(w / 2, h / 2, true, false);
+            t.paint = target(w, h, false, true);
+            t.ink = target(w, h, false, true);
+        }
+        float step = Math.min(w, h) / 900f, x = step / w, y = step / h;
+        flow(f.tex, t, x, y);
+        paint(f.tex, t, t.paint, x, y, 8f, Math.min(f.w, f.h) / 900f);
+        mipmap(t.paint.tex);
+        paint(t.paint.tex, t, t.ink, x, y, 5f, step);
+        flow(t.ink.tex, t, x, y);
+        // the last pass reads the painted copy and draws the lines over it
+        copy(t.ink.tex, ID, t.paint);
+        Prog p = use("ink");
+        into(t.ink);
+        bind(p, "uSrc", 0, t.paint.tex);
+        mipmap(t.paint.tex);
+        bind(p, "uTensor", 1, t.flow1.tex);
+        GLES30.glUniform2f(p.at("uStep"), x, y);
+        GLES30.glUniform1f(p.at("uLod"), (float) Math.max(.9, Math.log(step * 1.9) / Math.log(2)));
+        quad(p, ID);
+        mipmap(t.ink.tex);
+        return t.ink.tex;
+    }
+
+    private void flow(int tex, Toon t, float x, float y) {
+        Prog p = use("tensor");
+        into(t.flow1);
+        bind(p, "uSrc", 0, tex);
+        GLES30.glUniform2f(p.at("uStep"), x, y);
+        quad(p, ID);
+        p = use("gauss");
+        into(t.flow2);
+        bind(p, "uSrc", 0, t.flow1.tex);
+        GLES30.glUniform2f(p.at("uDir"), x, 0);
+        quad(p, ID);
+        into(t.flow1);
+        bind(p, "uSrc", 0, t.flow2.tex);
+        GLES30.glUniform2f(p.at("uDir"), 0, y);
+        quad(p, ID);
+    }
+
+    private void paint(int tex, Toon t, Target dst, float x, float y, float radius, float texelsPerStep) {
+        Prog p = use("paint");
+        into(dst);
+        bind(p, "uSrc", 0, tex);
+        bind(p, "uTensor", 1, t.flow1.tex);
+        GLES30.glUniform2f(p.at("uStep"), x, y);
+        GLES30.glUniform1f(p.at("uRadius"), radius);
+        GLES30.glUniform1f(p.at("uLod"), (float) Math.max(0, Math.log(radius * .25f * texelsPerStep) / Math.log(2)));
+        quad(p, ID);
+    }
+
+    // ---------------------------------------------------------------- blur and colour
+
     private void ensure(int w, int h) {
         if (forW == w && forH == h) return;
         free(soft1); free(soft2); free(pre); free(bok); free(fill);
@@ -274,11 +370,11 @@ final class Pipeline {
         bind(p, "uSrc", 0, f.tex);
         bind(p, "uSoft", 1, soft1.tex);
         bind(p, "uBokeh", 2, f.blur != Look.BLUR_OFF && fill != null ? fill.tex : soft1.tex);
-        GLES30.glUniform1fv(p.at("uP[0]"), Look.COUNT, k.p, 0);
+        for (int i = 0; i < Look.COUNT; i++) params[i] = k.p[i] + k.auto * f.auto[i];
+        GLES30.glUniform1fv(p.at("uP[0]"), Look.COUNT, params, 0);
         GLES30.glUniform3fv(p.at("uBand[0]"), 8, k.band, 0);
         GLES30.glUniform3fv(p.at("uShadow"), 1, k.shadow, 0);
         GLES30.glUniform3fv(p.at("uHigh"), 1, k.high, 0);
-        GLES30.glUniform3fv(p.at("uMono"), 1, k.mono, 0);
         GLES30.glUniform3fv(p.at("uGlow"), 1, k.glow, 0);
         GLES30.glUniform1f(p.at("uSeed"), f.seed);
         quad(p, matrix);

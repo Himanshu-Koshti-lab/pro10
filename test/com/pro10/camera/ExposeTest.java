@@ -1,0 +1,29 @@
+package com.pro10.camera;
+import android.graphics.Bitmap; import java.awt.*; import java.awt.geom.AffineTransform; import java.awt.image.BufferedImage; import java.io.File; import java.util.Random; import javax.imageio.ImageIO;
+/** args: photo, output prefix. The ND filter: a hand-held phone, a still scene and running water across the lower third. */
+public class ExposeTest {
+ static int bad=0; static void ok(boolean b,String s){ System.out.println((b?"ok   ":"FAIL ")+s); if(!b) bad++; }
+ static Look nd(){ for(Look l:Look.all()) if(l.exposeMs>0) return l; return null; }
+ static BufferedImage frame(BufferedImage scene,double dx,double dy,double deg,int seed){ int W=1200,H=1600; BufferedImage o=new BufferedImage(W,H,2); Graphics2D g=o.createGraphics(); g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+  AffineTransform t=new AffineTransform(); t.translate(W/2.+dx,H/2.+dy); t.rotate(Math.toRadians(deg)); t.translate(-scene.getWidth()/2.,-scene.getHeight()/2.); g.setTransform(t); g.drawImage(scene,0,0,null);
+  Random r=new Random(seed); for(int i=0;i<900;i++){ int v=90+r.nextInt(150); g.setColor(new Color(v,v,Math.min(255,v+15))); g.fillRect(r.nextInt(scene.getWidth()),scene.getHeight()*66/100+r.nextInt(scene.getHeight()/5),60,7); } g.dispose(); return o; }
+ static Bitmap merge(StillRenderer r,BufferedImage scene,double shake,int n){ Random q=new Random(3); Shot s=new Shot(); s.look=nd(); s.time=5; for(int i=0;i<n;i++) r.add(new Bitmap(frame(scene,i==0?0:q.nextGaussian()*shake,i==0?0:q.nextGaussian()*shake,i==0?0:q.nextGaussian()*shake*.02,i)),0); return r.finish(s); }
+ static double mean(BufferedImage b){ double s=0; int h=b.getHeight()*6/10; for(int y=0;y<h;y+=4)for(int x=0;x<b.getWidth();x+=4) s+=b.getRGB(x,y)>>8&255; return s/(b.getWidth()/4)/(h/4); }
+ public static void main(String[] a) throws Exception {
+  BufferedImage p=ImageIO.read(new File(a[0])),scene=new BufferedImage(1440,1920,2); scene.createGraphics().drawImage(p.getScaledInstance(1440,1920,Image.SCALE_AREA_AVERAGING),0,0,null);
+  // the shift and turn are found to a fraction of a pixel
+  { Align al=new Align(384,512); al.reference(luma(frame(scene,0,0,0,1))); double worst=0; for(double[] m:new double[][]{{4,-7,.2},{-25,12,-.6},{40,30,1}}){ float[] f=al.find(luma(frame(scene,m[0],m[1],m[2],9))); if(f==null){worst=99;break;} double k=1200/384.; worst=Math.max(worst,Math.max(Math.hypot(f[0]*k-m[0],f[1]*k-m[1]),Math.abs(Math.toDegrees(f[2])-m[2])*Math.PI/180*1000)); } ok(worst<1.2,String.format("hand movement found within %.2f px of 1200, water running",worst)); }
+  StillRenderer r=new StillRenderer(GlTest.sh,GlTest.seg()); Shot s=new Shot(); s.look=nd(); s.time=5;
+  BufferedImage one=r.render(new Bitmap(frame(scene,0,0,0,0)),0,s).im, still=merge(r,scene,0,24).im, hand=merge(r,scene,9,24).im; GlTest.jpg(one,a[1]+"one.jpg"); GlTest.jpg(hand,a[1]+"hand.jpg");
+  double so=GlTest.detail(one,.5f,.3f),ss=GlTest.detail(still,.5f,.3f),sh=GlTest.detail(hand,.5f,.3f),wo=GlTest.detail(one,.5f,.82f),wh=GlTest.detail(hand,.5f,.82f);
+  ok(ss>so*.9,String.format("tripod: still things stay sharp %.1f of %.1f",ss,so)); ok(sh>so*.7,String.format("hand-held: still things stay sharp %.1f of %.1f",sh,so)); ok(wh<wo*.45,String.format("water turns smooth %.1f from %.1f",wh,wo)); ok(Math.abs(mean(hand)-mean(one))<2,String.format("same brightness where nothing moves: %.1f and %.1f",mean(hand),mean(one)));
+  // tripod in front of a waterfall that fills the picture: every frame counts and none is pulled along
+  { Align al=new Align(384,512); BufferedImage[] w=new BufferedImage[6]; for(int k=0;k<6;k++){ w[k]=frame(scene,0,0,0,k); Graphics2D g=w[k].createGraphics(); Random q=new Random(k); for(int i=0;i<2500;i++){ int c=90+q.nextInt(150); g.setColor(new Color(c,c,c)); g.fillRect(q.nextInt(1200),q.nextInt(1600),26,40);} } al.reference(luma(w[0])); boolean calm=true; for(int k=1;k<6;k++){ float[] f=al.find(luma(w[k])); calm&=f!=null&&Math.hypot(f[0],f[1])<.4; } ok(calm,"water everywhere does not move the picture"); }
+  // a frame that shows something else is left out
+  r.add(new Bitmap(frame(scene,0,0,0,0)),0); BufferedImage other=new BufferedImage(1200,1600,2); other.createGraphics().drawImage(scene,-240,-160,-1200,-900,null); Graphics2D g=other.createGraphics(); for(int i=0;i<1200;i+=37){ g.setColor(new Color((i*31)&255,(i*17)&255,60)); g.fillRect(i,0,20,1600);} r.add(new Bitmap(other),0); BufferedImage kept=r.finish(s).im; ok(GlTest.diff(kept,one)<1.5,String.format("a frame that does not fit is left out, diff %.2f",GlTest.diff(kept,one)));
+  // Auto Tone: pulls a dull, dark, tinted picture towards normal and leaves a good one nearly alone
+  byte[] dull=new byte[AutoTone.W*AutoTone.H*4],fine=dull.clone(); for(int i=0;i<dull.length/4;i++){ double v=(i*37%1000)/999.; int d=(int)(45+75*v),f=(int)(4+248*v); dull[i*4]=(byte)(d*1.12); dull[i*4+1]=(byte)d; dull[i*4+2]=(byte)(d*.84); fine[i*4]=fine[i*4+1]=fine[i*4+2]=(byte)f; }
+  float[] u=AutoTone.measure(dull),v=AutoTone.measure(fine); ok(u[Look.EV]>.4&&u[Look.TEMP]<-.1&&u[Look.WHITE]<-.1&&u[Look.BLACK]>.03,String.format("auto tone lifts a dull warm picture: EV %+.2f, colour %+.2f, black %.2f, white %.2f",u[0],u[1],u[Look.BLACK],1+u[Look.WHITE])); ok(Math.abs(v[Look.EV])<.12&&Math.abs(v[Look.TEMP])<.03&&Math.abs(v[Look.WHITE])<.04,String.format("and leaves a balanced one alone: EV %+.2f, colour %+.2f",v[0],v[1]));
+  System.out.println(bad==0?"ALL PASSED":bad+" FAILED"); System.exit(bad==0?0:1); }
+ static float[] luma(BufferedImage b){ BufferedImage o=new BufferedImage(384,512,1); o.createGraphics().drawImage(b.getScaledInstance(384,512,Image.SCALE_AREA_AVERAGING),0,0,null); float[] l=new float[384*512]; for(int i=0;i<l.length;i++){int p=o.getRGB(i%384,i/384); l[i]=((p>>16&255)*.299f+(p>>8&255)*.587f+(p&255)*.114f)/255f;} return l; }
+}

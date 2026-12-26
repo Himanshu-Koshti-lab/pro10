@@ -5,6 +5,9 @@ final class MaskMath {
     static final float EPS = .0009f;
     /** less of the frame than this counts as "nobody there" */
     static final float MIN_PERSON = .012f;
+    /** when the filter chose the blur by itself, only a person the photo is about counts: not a walker in a landscape */
+    static final float MIN_PORTRAIT = .10f;
+    static float enough(boolean auto) { return auto ? MIN_PORTRAIT : MIN_PERSON; }
     static int radius(int n) { return Math.max(3, n / 48); }
 
     /** fraction of the frame that is a person */
