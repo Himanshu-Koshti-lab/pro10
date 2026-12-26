@@ -7,7 +7,7 @@ Made for the Galaxy S24 Ultra; needs Android 10 or later.
 
 **Install:** download [`release/Pro10-Camera.apk`](release/Pro10-Camera.apk) on the phone and open it.
 
-> Version 1.0 has been tested on a desktop against a simulated phone, not yet on a real device.
+> Version 2.0 has been tested on an Android 17 emulator, not yet on a real phone. It is signed with a new key: uninstall 1.0 before you install it. Your photos stay in the Gallery.
 
 ## What it does
 
@@ -24,14 +24,19 @@ Made for the Galaxy S24 Ultra; needs Android 10 or later.
 
 ## Build
 
-On Ubuntu, with JDK 9 to 21:
+With the Android SDK (build-tools and a platform) in `~/Android/Sdk` or `ANDROID_HOME`:
 
 ```
-sudo apt install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
 KEYSTORE_PASS=your-password ./build.sh
 ```
 
-The result is `out/Pro10-Camera.apk`. The signing key is not in this repo. An update installs over an existing copy only when it is signed with the same key.
+On Ubuntu it also works without the SDK, with JDK 9 to 21:
+
+```
+sudo apt install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+```
+
+The result is `out/Pro10-Camera.apk`. The signing key, `pro10.keystore`, is not in this repo. An update installs over an existing copy only when it is signed with the same key, so `build.sh` stops when the key is missing. `NEW_KEY=1` makes a new one.
 
 ## Where things are
 
