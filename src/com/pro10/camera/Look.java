@@ -46,12 +46,12 @@ final class Look {
     }
 
     static Look[] all() {
-        Look anime = new Look("Anime", "Flat colours, ink lines, bright skies", 0xFFFF7EB6)
-                .s(EV, .16).s(HILITE, -.06).s(SHADE, .30).s(CONTRAST, .10).s(FADE, .012).s(SAT, .10).s(VIB, .40).s(GLOW, .22)
-                .b(RED, 2, .06, .06).b(ORANGE, 0, .02, .10).b(YELLOW, -4, .08, .08).b(GREEN, -4, .12, .14)
-                .b(AQUA, 8, .14, .08).b(BLUE, -6, .16, .12).b(PURPLE, 4, .12, .08).b(MAGENTA, 6, .10, .08)
-                .split(.010, .002, .046, .014, .008, -.006);
-        anime.crisp = false; anime.toon = true; anime.auto = .6f; anime.glow = new float[]{1f, .93f, .84f};
+        Look anime = new Look("Anime", "Drawn by AI after the photo is taken", 0xFFFF7EB6)
+                .s(EV, .20).s(HILITE, -.10).s(SHADE, .75).s(CONTRAST, -.06).s(FADE, .045).s(SAT, .02).s(VIB, .22).s(GLOW, .20)
+                .b(RED, 0, -.02, .06).b(ORANGE, -2, -.06, .10).b(YELLOW, -3, 0, .08).b(GREEN, 4, .02, .14)
+                .b(AQUA, 6, .06, .10).b(BLUE, -8, .04, .16).b(PURPLE, 4, -.04, .12).b(MAGENTA, 2, -.02, .10)
+                .split(.010, .006, .024, .010, .006, .002);
+        anime.crisp = false; anime.toon = true; anime.auto = .6f; anime.glow = new float[]{1f, .95f, .90f};
 
         Look pastel = new Look("Pastel", "+0.3 EV, soft light, powder colours", 0xFFFFB9C9)
                 .s(EV, .52).s(HILITE, -.48).s(SHADE, 1.25).s(CONTRAST, -.26).s(FADE, .16).s(SAT, -.10).s(VIB, .46).s(CLARITY, -.12)

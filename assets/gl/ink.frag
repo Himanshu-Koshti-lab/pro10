@@ -1,4 +1,4 @@
-// steps the light like cel paint and draws ink lines along the edges
+// barely steps the light and draws soft lines along the edges, close to what the drawing model will make of the photo
 uniform sampler2D uSrc, uTensor;
 uniform vec2 uStep;
 uniform float uLod;       // a touch of blur, so stair steps in the paint do not break the lines
@@ -26,7 +26,7 @@ void main(){
   // soft steps of light
   float L = luma(c), k = L*6., e = fract(k)-.5;
   float q = (floor(k)+.5+.5*tanh(e*7.)/tanh(3.5))/6.;
-  c *= mix(1., (q+.03)/(L+.03), .68);
-  vec3 ink = c*vec3(.20,.16,.26);
-  frag = vec4(clamp(mix(c, ink, line*.92),0.,1.), 1.);
+  c *= mix(1., (q+.03)/(L+.03), .18);
+  vec3 ink = c*vec3(.36,.28,.30);
+  frag = vec4(clamp(mix(c, ink, line*.75),0.,1.), 1.);
 }

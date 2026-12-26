@@ -40,7 +40,7 @@ final class HudView extends View {
     };
 
     // animation clocks (uptime ms at which each one ends)
-    private long bannerEnd, toastEnd, blinkEnd, evEnd, focusStart, focusEnd, exposeStart;
+    private long bannerEnd, toastEnd, drawnEnd, blinkEnd, evEnd, focusStart, focusEnd, exposeStart;
     private int exposeMs;
     private float iconTarget;
 
@@ -65,6 +65,9 @@ final class HudView extends View {
     void banner() { bannerEnd = now() + 1700; invalidate(); }
     void toast(String s, int ms) { hud.toast = s; toastEnd = now() + ms; announceForAccessibility(s); invalidate(); }
     void expose(int ms) { exposeStart = now(); exposeMs = ms; invalidate(); }
+    void hush() { toastEnd = Math.min(toastEnd, now() + 300); invalidate(); }
+    /** Shows a finished picture over the finder; a touch sends it away. */
+    void show(android.graphics.Bitmap b, int deviceDeg) { hud.drawn = b; hud.drawnDeg = deviceDeg; drawnEnd = now() + 2800; invalidate(); }
     void blink() { blinkEnd = now() + 180; invalidate(); }
     void evChanged() { evEnd = now() + 1200; invalidate(); }
     void focusState(int s) {
@@ -95,11 +98,13 @@ final class HudView extends View {
         hud.focusA = ease(focusEnd, t, 250);
         hud.focusT = Math.min(1, (t - focusStart) / 260f);
         hud.expose = exposeMs > 0 && t - exposeStart < exposeMs ? Math.max(.01f, (float) (t - exposeStart) / exposeMs) : 0;
+        hud.drawnA = ease(drawnEnd, t, 350);
+        if (hud.drawnA == 0) hud.drawn = null;
         hud.spin = (t % 1100) * 360f / 1100;
         boolean turning = Math.abs(iconTarget - hud.iconDeg) > .5f;
         hud.iconDeg = turning ? hud.iconDeg + (iconTarget - hud.iconDeg) * .28f : iconTarget;
         hud.draw(c);
-        if (hud.bannerA > 0 || hud.toastA > 0 || hud.blink > 0 || hud.evShow > 0 || hud.expose > 0 || (hud.focusA > 0 && (hud.focusT < 1 || hud.focusA < 1)) || turning || hud.pending > 0)
+        if (hud.bannerA > 0 || hud.toastA > 0 || hud.drawnA > 0 || hud.blink > 0 || hud.evShow > 0 || hud.expose > 0 || (hud.focusA > 0 && (hud.focusT < 1 || hud.focusA < 1)) || turning || hud.pending > 0)
             postInvalidateOnAnimation();
     }
 
@@ -124,6 +129,10 @@ final class HudView extends View {
             case MotionEvent.ACTION_DOWN:
                 x0 = x; y0 = lastY = y; mode = 0;
                 down = hud.hit(x, y);
+                if (hud.drawn != null) {
+                    drawnEnd = Math.min(drawnEnd, now() + 250);
+                    if (down == Hud.FINDER) down = Hud.NONE;
+                }
                 if (down == Hud.FINDER) postDelayed(longPress, 480);
                 if (down == Hud.SLIDER) slide(x);
                 if (down == Hud.SHUTTER) hud.press = 1;

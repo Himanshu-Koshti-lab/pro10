@@ -22,7 +22,9 @@ import java.util.concurrent.Executors;
 
 /** Develops each photo in the background and puts it in the Gallery. */
 final class PhotoSaver {
-    interface Host { void saved(Uri uri, Bitmap thumb, Shot s, String note); void saveFailed(String why); }
+    interface Host { /** view = the finished picture for the screen when it differs from the preview, else null */
+        void saved(Uri uri, Bitmap thumb, Bitmap view, Shot s, String note);
+         void saveFailed(String why); }
 
     private static final String[] KEEP = {"Make", "Model", "DateTime", "DateTimeOriginal", "DateTimeDigitized", "OffsetTimeOriginal", "SubSecTimeOriginal",
             "ExposureTime", "FNumber", "ISOSpeedRatings", "PhotographicSensitivity", "ExposureBiasValue", "FocalLength", "FocalLengthIn35mmFilm",
@@ -122,11 +124,13 @@ final class PhotoSaver {
             Bitmap done = s.look.exposeMs > 0 ? renderer.finish(s) : renderer.render(decode(jpeg), turn(src), s);
             FileOutputStream f = new FileOutputStream(out);
             try { done.compress(Bitmap.CompressFormat.JPEG, 96, f); } finally { f.close(); }
-            Bitmap small = square(done);
-            done.recycle();
+            boolean drawn = s.look.toon && renderer.undrawn == null;
+            Bitmap small = square(done), view = drawn ? fit(done) : null;
+            if (view != done) done.recycle();
             exif(src, out, s);
             Uri u = insert(out, s);
-            host.saved(u, small, s, renderer.nobody && !s.spotSet && !s.blurAuto ? "No person found, so the background was not blurred. For things, pick Blur > Object and touch them." : null);
+            host.saved(u, small, view, s, renderer.nobody && !s.spotSet && !s.blurAuto ? "No person found, so the background was not blurred. For things, pick Blur > Object and touch them."
+                    : s.look.toon && !drawn ? "Saved with the simple anime look: " + renderer.undrawn + "." : null);
         } finally {
             in.delete();
             out.delete();
@@ -141,7 +145,7 @@ final class PhotoSaver {
             BitmapFactory.Options op = new BitmapFactory.Options();
             op.inSampleSize = 16;
             Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, op);
-            host.saved(u, b == null ? null : square(b), s, note);
+            host.saved(u, b == null ? null : square(b), null, s, note);
         } finally {
             f.delete();
         }
@@ -152,6 +156,11 @@ final class PhotoSaver {
         android.graphics.Matrix m = new android.graphics.Matrix();
         m.setScale(192f / n, 192f / n);
         return Bitmap.createBitmap(b, (b.getWidth() - n) / 2, (b.getHeight() - n) / 2, n, n, m, true);
+    }
+
+    private static Bitmap fit(Bitmap b) {
+        float k = Math.min(1, 1080f / Math.min(b.getWidth(), b.getHeight()));
+        return Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true);
     }
 
     private static void exif(ExifInterface from, File to, Shot s) {

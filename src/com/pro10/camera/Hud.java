@@ -29,7 +29,9 @@ final class Hud {
     float zoomLabel = 1;
     boolean zoomExact = true;
     Bitmap[] tiles = new Bitmap[TILES];
-    Bitmap thumb;
+    Bitmap thumb, drawn;                     // drawn: the finished anime picture, shown over the finder for a moment
+    float drawnA;
+    int drawnDeg;                            // how the phone was held, clockwise
     int pending;
     String info = "", message, messageButton, toast;
     float toastA, bannerA, blink, press, spin, iconDeg;
@@ -205,6 +207,21 @@ final class Hud {
     private void drawFinder(Canvas c, int accent) {
         c.save();
         c.clipRect(finder);
+        if (drawn != null && drawnA > 0) {
+            c.drawRect(finder, fill(alpha(BG, drawnA)));
+            boolean side = drawnDeg % 180 != 0;
+            float fw = side ? finder.height() : finder.width(), fh = side ? finder.width() : finder.height();
+            float k = Math.min(fw / drawn.getWidth(), fh / drawn.getHeight()), bw = drawn.getWidth() * k / 2, bh = drawn.getHeight() * k / 2;
+            c.save();
+            c.translate(finder.centerX(), finder.centerY());
+            c.rotate(-drawnDeg);
+            src.set(0, 0, drawn.getWidth(), drawn.getHeight());
+            r.set(-bw, -bh, bw, bh);
+            bmp.setAlpha(Math.round(255 * drawnA));
+            c.drawBitmap(drawn, src, r, bmp);
+            bmp.setAlpha(255);
+            c.restore();
+        }
         // exposure readout
         if (info.length() > 0) {
             text(TEXT, 11.5f, false, Paint.Align.LEFT);

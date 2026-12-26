@@ -14,15 +14,20 @@ import java.nio.ByteOrder;
 /** Applies look and blur to a full-resolution photo, or to a long exposure merged from many. Own GL context, one thread only. */
 final class StillRenderer {
     static final int GUIDE = 512;
-    private static final int TOON = 2000, ALIGN_W = 384, ALIGN_H = 512;
+    private static final int DRAW = 768, DRAW_SMALL = 576, SLOW_MS = 5000, TOON = 2000, ALIGN_W = 384, ALIGN_H = 512;
     private final Pipeline pipe;
     private final Segmenter seg;
+    private final Painter painter;
     private EGLDisplay dpy;
     private EGLContext ctx;
     private EGLSurface surf;
     private int maxTex;
     /** set after render(): the requested person blur found nobody */
     boolean nobody;
+    /** set after render(): why the anime picture was drawn the simple way instead of by the model, or null */
+    String undrawn;
+    /** short side of the model's drawing; smaller on slow phones, 0 = this phone cannot run it */
+    int side = DRAW;
 
     // long exposure in progress
     private Pipeline.Target sum;
@@ -30,7 +35,7 @@ final class StillRenderer {
     private int merged;
     private float margin;
 
-    StillRenderer(Pipeline.Shaders s, Segmenter seg) { pipe = new Pipeline(s); this.seg = seg; }
+    StillRenderer(Pipeline.Shaders s, Segmenter seg, Painter painter) { pipe = new Pipeline(s); this.seg = seg; this.painter = painter; }
 
     private void init() {
         if (ctx != null) return;
@@ -50,6 +55,7 @@ final class StillRenderer {
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, m, 0);
         maxTex = m[0];
         pipe.reset();
+        painter.reset();
     }
 
     int maxSize() { init(); return maxTex; }
@@ -138,6 +144,29 @@ final class StillRenderer {
         }
     }
 
+    /** The anime picture: drawn by the model, or in the preview's simple way when this phone cannot run it. */
+    private int draw(Pipeline.Frame f) {
+        undrawn = side == 0 ? "this phone cannot run the drawing model" : null;
+        while (side > 0) {
+            Pipeline.Target t = null;
+            try {
+                long begun = System.nanoTime();
+                t = painter.paint(f.tex, f.w, f.h, side);
+                if ((System.nanoTime() - begun) / 1000000 > SLOW_MS) side = Math.min(side, DRAW_SMALL);
+                undrawn = null;
+                float k = Math.min(1f, (float) TOON / Math.min(f.w, f.h));
+                return pipe.enlarge(t, Math.round(f.w * k), Math.round(f.h * k));
+            } catch (Exception e) {
+                undrawn = String.valueOf(e.getMessage());
+                for (int i = 0; i < 16 && GLES30.glGetError() != 0; i++) { }
+                side = side > DRAW_SMALL ? DRAW_SMALL : 0;
+            } finally {
+                Pipeline.free(t);
+            }
+        }
+        return pipe.toon(f, TOON, 0);
+    }
+
     /** up is freed. */
     private Bitmap develop(Pipeline.Target up, Shot s) {
         nobody = false;
@@ -169,8 +198,12 @@ final class StillRenderer {
                     mask = f.mask = Pipeline.uploadMask(0, Pipeline.floats(gm.ab), g);
                 }
             }
-            if (s.look.auto > 0) System.arraycopy(AutoTone.measure(small(up.tex, AutoTone.W, AutoTone.H)), 0, f.auto, 0, Look.COUNT);
-            if (s.look.toon) f.tex = pipe.toon(f, TOON, 0);
+            int judge = up.tex;
+            if (s.look.toon) {
+                f.tex = draw(f);
+                if (undrawn == null) judge = f.tex;      // the model changes the light, so correct its drawing, not the photo
+            }
+            if (s.look.auto > 0) System.arraycopy(AutoTone.measure(small(judge, AutoTone.W, AutoTone.H)), 0, f.auto, 0, Look.COUNT);
             pipe.prepare(f);
             out = Pipeline.target(w, h, false, false);
             GLES30.glViewport(0, 0, w, h);
