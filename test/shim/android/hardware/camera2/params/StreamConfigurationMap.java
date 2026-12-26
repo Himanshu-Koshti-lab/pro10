@@ -1,0 +1,1 @@
+package android.hardware.camera2.params; import android.util.Size; public class StreamConfigurationMap { public Size[] live,jpeg; public Size[] getOutputSizes(Class<?> c){return live;} public Size[] getOutputSizes(int f){return jpeg;} }

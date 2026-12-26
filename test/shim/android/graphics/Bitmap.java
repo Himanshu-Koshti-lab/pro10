@@ -1,0 +1,3 @@
+package android.graphics; import java.awt.image.*; import java.nio.*;
+public class Bitmap { public BufferedImage im; public enum Config{ARGB_8888} public Bitmap(BufferedImage i){im=i;} public static Bitmap createBitmap(int w,int h,Config c){return new Bitmap(new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB));} public int getWidth(){return im.getWidth();} public int getHeight(){return im.getHeight();} public void recycle(){im=null;}
+ public void copyPixelsFromBuffer(Buffer q){ ByteBuffer b=(ByteBuffer)q; int w=im.getWidth(),h=im.getHeight(); int[] p=new int[w*h]; for(int i=0;i<p.length;i++){int r=b.get()&255,g=b.get()&255,l=b.get()&255,a=b.get()&255;p[i]=a<<24|r<<16|g<<8|l;} im.setRGB(0,0,w,h,p,0,w);} }

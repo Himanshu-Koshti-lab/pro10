@@ -1,0 +1,2 @@
+seg.bin is converted from the MediaPipe Selfie Segmentation model, Copyright Google LLC, Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0

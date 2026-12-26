@@ -1,0 +1,2 @@
+package android.opengl; import java.nio.*;
+public class GLUtils { public static void texImage2D(int t,int l,android.graphics.Bitmap b,int bo){ int w=b.getWidth(),h=b.getHeight(); ByteBuffer d=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder()); int[] px=b.im.getRGB(0,0,w,h,null,0,w); for(int v:px){ d.put((byte)(v>>16)).put((byte)(v>>8)).put((byte)v).put((byte)255);} d.position(0); GLES20.glTexImage2D(t,l,0x1908,w,h,bo,0x1908,0x1401,d);} }

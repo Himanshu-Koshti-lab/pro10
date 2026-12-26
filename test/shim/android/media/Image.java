@@ -1,0 +1,1 @@
+package android.media; public abstract class Image { public static abstract class Plane { public abstract java.nio.ByteBuffer getBuffer(); } public abstract Plane[] getPlanes(); public abstract void close(); }

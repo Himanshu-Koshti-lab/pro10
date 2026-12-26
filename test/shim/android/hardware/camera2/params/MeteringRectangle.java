@@ -1,0 +1,1 @@
+package android.hardware.camera2.params; public class MeteringRectangle { public android.graphics.Rect r; public int w; public MeteringRectangle(android.graphics.Rect r,int w){ if(r.left<0||r.top<0||r.width()<=0||r.height()<=0) throw new IllegalArgumentException(""+r); this.r=r;this.w=w;} public String toString(){return ""+r;} }

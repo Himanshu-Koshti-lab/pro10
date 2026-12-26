@@ -1,0 +1,3 @@
+package android.os; import java.util.*; import java.util.concurrent.*;
+public class Handler { ScheduledThreadPoolExecutor ex=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"cam");t.setDaemon(true);return t;}); Map<Runnable,List<Future<?>>> m=new ConcurrentHashMap<>(); { ex.setRemoveOnCancelPolicy(true);} public static volatile Throwable crash;
+ public boolean post(Runnable r){return postDelayed(r,0);} public boolean postDelayed(Runnable r,long d){ Future<?> f=ex.schedule(()->{try{r.run();}catch(Throwable t){crash=t;t.printStackTrace();}},d,TimeUnit.MILLISECONDS); m.computeIfAbsent(r,k->new CopyOnWriteArrayList<>()).add(f); return true;} public void removeCallbacks(Runnable r){ List<Future<?>> l=m.remove(r); if(l!=null) for(Future<?> f:l) f.cancel(false);} }
