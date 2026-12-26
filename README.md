@@ -12,7 +12,7 @@ Made for the Galaxy S24 Ultra; needs Android 10 or later.
 ## What it does
 
 - **Five filters:**
-  - **Anime** redraws the picture in flat colours with ink lines and bright skies.
+  - **Anime** lets a small AI model draw the picture again, on the phone itself. The preview shows a simple version; the finished drawing appears after the shot. On a phone that is too slow for the model, the photo keeps the simple version.
   - **Pastel** gives soft light and powder colours.
   - **ND Filter** takes a 2.5 second long exposure, even in daylight: water turns smooth and traffic blurs. Hold the phone still; small hand movements are evened out.
   - **Auto Tone** measures each picture and corrects exposure, contrast and colour cast.
@@ -43,6 +43,11 @@ The result is `out/Pro10-Camera.apk`. The signing key, `pro10.keystore`, is not 
 - `src/`: Java source. Every filter and its settings are in `Look.java`; `AutoTone.java` measures the picture and `Align.java` lines up the frames of a long exposure.
 - `assets/gl/`: shaders for the filters and the blur
 - `assets/seg.bin`: person detection model, converted by `tools/convert_model.py` from MediaPipe Selfie Segmentation (Apache License 2.0)
+- `assets/draw.bin`: the anime drawing model, converted by `tools/convert_draw.py` from [animegan2-pytorch](https://github.com/bryandlee/animegan2-pytorch) (`face_paint_512_v2`, MIT License). `Painter.java` runs it with the shader `net.frag`.
 - `test/`: desktop tests that run the app's code against stand-ins for Android
 
 The photos in the preview are from Unsplash, by [Rachel Davis](https://unsplash.com/photos/tn2rBnvIl9I), [Andrew Coelho](https://unsplash.com/photos/VB-w_3dnyvI) and [Matthew Wiebe](https://unsplash.com/photos/2Ts5HnA67k8).
+
+## Licences of the models
+
+The person detection model is under the Apache License 2.0. The drawing model is under the MIT License, but it builds on [AnimeGANv2](https://github.com/TachibanaYoshino/AnimeGANv2), which is free for **non-commercial use only**. Do not sell the app or show ads in it while it contains `draw.bin`. See [`assets/NOTICE.txt`](assets/NOTICE.txt).

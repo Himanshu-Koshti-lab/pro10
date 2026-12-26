@@ -76,6 +76,19 @@ final class Pipeline {
         return s;
     }
 
+    static int link(String vert, String frag, String name) {
+        int v = shader(GLES30.GL_VERTEX_SHADER, vert, "quad"), f = shader(GLES30.GL_FRAGMENT_SHADER, frag, name), id = GLES30.glCreateProgram();
+        GLES30.glAttachShader(id, v);
+        GLES30.glAttachShader(id, f);
+        GLES30.glLinkProgram(id);
+        int[] ok = new int[1];
+        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) throw new RuntimeException(name + ": " + GLES30.glGetProgramInfoLog(id));
+        GLES30.glDeleteShader(v);
+        GLES30.glDeleteShader(f);
+        return id;
+    }
+
     private Prog use(String name) {
         Prog p = progs.get(name);
         if (p == null) {
@@ -85,17 +98,7 @@ final class Pipeline {
             String body = oes
                     ? "precision highp float;\nin vec2 vUv;\nout vec4 frag;\nuniform samplerExternalOES uSrc;\nvoid main(){ frag = vec4(texture(uSrc, vUv).rgb, 1.); }\n"
                     : shaders.load("common.glsl") + shaders.load(name + ".frag");
-            int v = shader(GLES30.GL_VERTEX_SHADER, "#version 300 es\n" + shaders.load("quad.vert"), "quad");
-            int f = shader(GLES30.GL_FRAGMENT_SHADER, head + body, name);
-            p.id = GLES30.glCreateProgram();
-            GLES30.glAttachShader(p.id, v);
-            GLES30.glAttachShader(p.id, f);
-            GLES30.glLinkProgram(p.id);
-            int[] ok = new int[1];
-            GLES30.glGetProgramiv(p.id, GLES30.GL_LINK_STATUS, ok, 0);
-            if (ok[0] == 0) throw new RuntimeException(name + ": " + GLES30.glGetProgramInfoLog(p.id));
-            GLES30.glDeleteShader(v);
-            GLES30.glDeleteShader(f);
+            p.id = link("#version 300 es\n" + shaders.load("quad.vert"), head + body, name);
             progs.put(name, p);
         }
         GLES30.glUseProgram(p.id);
@@ -240,20 +243,12 @@ final class Pipeline {
     int toon(Frame f, int side, int slot) {
         float s = Math.min(1f, (float) side / Math.min(f.w, f.h));
         int w = Math.round(f.w * s), h = Math.round(f.h * s);
-        Toon t = toons[slot];
-        if (t == null || t.ink.w != w || t.ink.h != h) {
-            if (t != null) { free(t.flow1); free(t.flow2); free(t.paint); free(t.ink); }
-            t = toons[slot] = new Toon();
-            t.flow1 = target(w / 2, h / 2, true, false);
-            t.flow2 = target(w / 2, h / 2, true, false);
-            t.paint = target(w, h, false, true);
-            t.ink = target(w, h, false, true);
-        }
+        Toon t = buffers(w, h, slot);
         float step = Math.min(w, h) / 900f, x = step / w, y = step / h;
         flow(f.tex, t, x, y);
-        paint(f.tex, t, t.paint, x, y, 8f, Math.min(f.w, f.h) / 900f);
+        paint(f.tex, t, t.paint, x, y, 5f, Math.min(f.w, f.h) / 900f);
         mipmap(t.paint.tex);
-        paint(t.paint.tex, t, t.ink, x, y, 5f, step);
+        paint(t.paint.tex, t, t.ink, x, y, 3f, step);
         flow(t.ink.tex, t, x, y);
         // the last pass reads the painted copy and draws the lines over it
         copy(t.ink.tex, ID, t.paint);
@@ -263,10 +258,46 @@ final class Pipeline {
         mipmap(t.paint.tex);
         bind(p, "uTensor", 1, t.flow1.tex);
         GLES30.glUniform2f(p.at("uStep"), x, y);
-        GLES30.glUniform1f(p.at("uLod"), (float) Math.max(.9, Math.log(step * 1.9) / Math.log(2)));
+        GLES30.glUniform1f(p.at("uLod"), (float) Math.max(1.5, Math.log(step * 2.8) / Math.log(2)));
         quad(p, ID);
         mipmap(t.ink.tex);
         return t.ink.tex;
+    }
+
+    private Toon buffers(int w, int h, int slot) {
+        Toon t = toons[slot];
+        if (t == null || t.ink.w != w || t.ink.h != h) {
+            if (t != null) { free(t.flow1); free(t.flow2); free(t.paint); free(t.ink); }
+            t = toons[slot] = new Toon();
+            t.flow1 = target(w / 2, h / 2, true, false);
+            t.flow2 = target(w / 2, h / 2, true, false);
+            t.paint = target(w, h, false, true);
+            t.ink = target(w, h, false, true);
+        }
+        return t;
+    }
+
+    /** Enlarges a finished drawing to w x h and sharpens its lines. Returns a mipmapped texture. */
+    int enlarge(Target small, int w, int h) {
+        Toon t = buffers(w, h, 0);
+        Prog p = use("enlarge");
+        into(t.paint);
+        bind(p, "uSrc", 0, small.tex);
+        quad(p, ID);
+        float x = 1f / small.w, y = 1f / small.h;
+        for (int i = 0; i < 2; i++) {
+            Target from = i == 0 ? t.paint : t.ink, to = i == 0 ? t.ink : t.paint;
+            mipmap(from.tex);
+            flow(from.tex, t, x * .7f, y * .7f);
+            p = use("crisp");
+            into(to);
+            bind(p, "uSrc", 0, from.tex);
+            bind(p, "uTensor", 1, t.flow1.tex);
+            GLES30.glUniform2f(p.at("uStep"), x, y);
+            quad(p, ID);
+        }
+        mipmap(t.paint.tex);
+        return t.paint.tex;
     }
 
     private void flow(int tex, Toon t, float x, float y) {

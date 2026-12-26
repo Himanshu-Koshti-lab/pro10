@@ -13,7 +13,7 @@ public class ExposeTest {
   BufferedImage p=ImageIO.read(new File(a[0])),scene=new BufferedImage(1440,1920,2); scene.createGraphics().drawImage(p.getScaledInstance(1440,1920,Image.SCALE_AREA_AVERAGING),0,0,null);
   // the shift and turn are found to a fraction of a pixel
   { Align al=new Align(384,512); al.reference(luma(frame(scene,0,0,0,1))); double worst=0; for(double[] m:new double[][]{{4,-7,.2},{-25,12,-.6},{40,30,1}}){ float[] f=al.find(luma(frame(scene,m[0],m[1],m[2],9))); if(f==null){worst=99;break;} double k=1200/384.; worst=Math.max(worst,Math.max(Math.hypot(f[0]*k-m[0],f[1]*k-m[1]),Math.abs(Math.toDegrees(f[2])-m[2])*Math.PI/180*1000)); } ok(worst<1.2,String.format("hand movement found within %.2f px of 1200, water running",worst)); }
-  StillRenderer r=new StillRenderer(GlTest.sh,GlTest.seg()); Shot s=new Shot(); s.look=nd(); s.time=5;
+  StillRenderer r=new StillRenderer(GlTest.sh,GlTest.seg(),PaintTest.painter()); Shot s=new Shot(); s.look=nd(); s.time=5;
   BufferedImage one=r.render(new Bitmap(frame(scene,0,0,0,0)),0,s).im, still=merge(r,scene,0,24).im, hand=merge(r,scene,9,24).im; GlTest.jpg(one,a[1]+"one.jpg"); GlTest.jpg(hand,a[1]+"hand.jpg");
   double so=GlTest.detail(one,.5f,.3f),ss=GlTest.detail(still,.5f,.3f),sh=GlTest.detail(hand,.5f,.3f),wo=GlTest.detail(one,.5f,.82f),wh=GlTest.detail(hand,.5f,.82f);
   ok(ss>so*.9,String.format("tripod: still things stay sharp %.1f of %.1f",ss,so)); ok(sh>so*.7,String.format("hand-held: still things stay sharp %.1f of %.1f",sh,so)); ok(wh<wo*.45,String.format("water turns smooth %.1f from %.1f",wh,wo)); ok(Math.abs(mean(hand)-mean(one))<2,String.format("same brightness where nothing moves: %.1f and %.1f",mean(hand),mean(one)));

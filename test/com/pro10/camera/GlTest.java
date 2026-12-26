@@ -10,7 +10,7 @@ public class GlTest {
  static double diff(BufferedImage a,BufferedImage b){ int w=300,h=400; BufferedImage x=new BufferedImage(w,h,1),y=new BufferedImage(w,h,1); x.createGraphics().drawImage(a.getScaledInstance(w,h,Image.SCALE_AREA_AVERAGING),0,0,null); y.createGraphics().drawImage(b.getScaledInstance(w,h,Image.SCALE_AREA_AVERAGING),0,0,null); double s=0; for(int j=0;j<h;j++)for(int i=0;i<w;i++){int p=x.getRGB(i,j),q=y.getRGB(i,j); s+=Math.abs((p>>8&255)-(q>>8&255));} return s/w/h; }
  public static void main(String[] a) throws Exception {
   BufferedImage up=argb(ImageIO.read(new File(a[0]))); int W=up.getWidth(),H=up.getHeight(); Look[] L=Look.all(); String out=a[1];
-  StillRenderer r=new StillRenderer(sh,seg()); System.out.println("max texture "+r.maxSize());
+  StillRenderer r=new StillRenderer(sh,seg(),PaintTest.painter()); System.out.println("max texture "+r.maxSize()); r.side=96;
   // the same scene stored in each of the four sensor directions must come out identical and upright
   BufferedImage ref=null;
   for(int t:new int[]{0,90,180,270}){ Shot s=new Shot(); s.look=L[1]; s.blur=1; s.blurAmt=.6f; s.time=5; long n=System.nanoTime(); Bitmap b=r.render(new Bitmap(turn(up,(360-t)%360)),t,s); System.out.printf("still turn %d -> %dx%d nobody=%b %.0f ms",t,b.getWidth(),b.getHeight(),r.nobody,(System.nanoTime()-n)/1e6); if(ref==null) ref=b.im; System.out.printf("  diff to first %.2f%n",diff(ref,b.im)); if(t==90) jpg(b.im,out+"still90.jpg"); }
@@ -32,7 +32,8 @@ public class GlTest {
     lv.deviceDeg=dev; lv.look=L[1]; lv.blur=1; lv.blurAmt=.6f; int src=tex(disp); long n=0; for(int f=0;f<24;f++){ lv.pipe().copy(src,Pipeline.FLIP_Y,lv.fullTarget()); if(f==20)n=System.nanoTime(); lv.draw(); Thread.sleep(60);} Pipeline.check("live"); BufferedImage shot=read(fb,vw,vh,true); jpg(shot,out+"live"+dev+".jpg");
     // saved photo of the same moment must match what the preview showed
     Shot s=new Shot(); s.look=L[1]; s.blur=1; s.blurAmt=.6f; s.deviceDeg=dev; Bitmap b=r.render(new Bitmap(argb(scene)),0,s); System.out.printf("dev %d preview vs photo diff %.2f / 255%n",dev,diff(shot,turn(b.im,(360-dev)%360))); GLES20.glDeleteTextures(1,new int[]{src},0); }
-  // every filter: the saved photo must match what the preview showed
+  // every filter: the saved photo must match what the preview showed (Anime: with the simple drawing, PaintTest covers the model)
+  r.side=0;
   lv.deviceDeg=0; int all=tex(up); boolean good=true; lv.look=L[Look.START]; lv.blur=0; for(int f=0;f<48;f++){ lv.pipe().copy(all,Pipeline.FLIP_Y,lv.fullTarget()); lv.draw(); }  // let Auto Tone settle on this scene
   for(Look l:L){ lv.look=l; lv.blur=0; for(int f=0;f<4;f++){ lv.pipe().copy(all,Pipeline.FLIP_Y,lv.fullTarget()); lv.draw(); } Shot s=new Shot(); s.look=l; double d=diff(read(fb,vw,vh,true),r.render(new Bitmap(argb(up)),0,s).im); good&=d<4; System.out.printf("%-10s preview vs photo diff %.2f / 255%n",l.name,d); } System.out.println(good?"ALL PASSED":"FAILED");
   BufferedImage sheet=new BufferedImage(LiveView.TILE_W*5,LiveView.TILE_H,2); for(int i=0;i<L.length;i++) sheet.createGraphics().drawImage(tiles[i].im,i*LiveView.TILE_W,0,null); ImageIO.write(sheet,"png",new File(out+"tiles.png"));

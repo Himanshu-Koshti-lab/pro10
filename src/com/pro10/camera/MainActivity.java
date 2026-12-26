@@ -108,7 +108,9 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         th.start();
         camera = new CameraEngine((CameraManager) getSystemService(CAMERA_SERVICE), new Handler(th.getLooper()), this, looks[hud.look]);
         camera.setFlashQuiet(hud.flash);
-        saver = new PhotoSaver(getApplicationContext(), this, new StillRenderer(shaders, stillSeg));
+        saver = new PhotoSaver(getApplicationContext(), this, new StillRenderer(shaders, stillSeg, new Painter(new Painter.Source() {
+            @Override public java.io.InputStream open() throws java.io.IOException { return getAssets().open("draw.bin"); }
+        }, shaders)));
         sound = new MediaActionSound();
         sound.load(MediaActionSound.SHUTTER_CLICK);
         tilt = new OrientationEventListener(this) {
@@ -274,6 +276,8 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         else fire(settle);
     }
 
+    private volatile boolean drawing, waiting;
+
     private void fire(boolean settle) {
         if (hud.pending >= 3) { view.toast("Still saving the last photos.", 1500); return; }
         Shot s = new Shot();
@@ -289,7 +293,11 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         camera.shoot(s);
     }
 
-    private void finished() { hud.pending = Math.max(0, hud.pending - 1); view.invalidate(); }
+    private void finished() {
+        hud.pending = Math.max(0, hud.pending - 1);
+        if (hud.pending == 0) drawing = false;
+        view.invalidate();
+    }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_CAMERA) {
@@ -356,7 +364,11 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         sound.play(MediaActionSound.SHUTTER_CLICK);
         ui.post(new Runnable() {
             @Override public void run() {
-                if (s.look.exposeMs == 0) { view.blink(); return; }
+                if (s.look.exposeMs == 0) {
+                    view.blink();
+                    if (s.look.toon) { drawing = true; view.toast("Drawing your photo", 45000); }
+                    return;
+                }
                 view.expose(s.look.exposeMs);
                 view.toast("Hold still", s.look.exposeMs);
             }
@@ -366,19 +378,20 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
     @Override public void jpeg(byte[] data, Shot s, boolean last) { saver.develop(data, s, last); }
 
     @Override public void shotFailed(final String why) {
-        ui.post(new Runnable() { @Override public void run() { finished(); if (why != null) view.toast(why, 3000); } });
+        ui.post(new Runnable() { @Override public void run() { finished(); if (why != null) view.toast(why, 3000); else view.hush(); } });
     }
 
     @Override public void cameraError(final String why) {
         ui.post(new Runnable() { @Override public void run() { say(why, "Try again"); } });
     }
 
-    @Override public void saved(final Uri u, final Bitmap thumb, final Shot s, final String note) {
+    @Override public void saved(final Uri u, final Bitmap thumb, final Bitmap done, final Shot s, final String note) {
         ui.post(new Runnable() {
             @Override public void run() {
                 finished();
                 last = u;
                 if (thumb != null) hud.thumb = thumb;
+                if (done != null) view.show(done, s.deviceDeg);
                 view.toast(note != null ? note : s.look.name + " photo saved", note != null ? 4500 : 1300);
             }
         });
@@ -388,7 +401,13 @@ public final class MainActivity extends Activity implements HudView.Actions, Cam
         ui.post(new Runnable() { @Override public void run() { finished(); view.toast(why, 5000); } });
     }
 
-    @Override public void redraw() { gl.requestRender(); }
+    /** While a photo is being drawn the preview runs at about ten pictures a second and leaves the graphics chip to it. */
+    @Override public void redraw() {
+        if (!drawing) { gl.requestRender(); return; }
+        if (waiting) return;
+        waiting = true;
+        ui.postDelayed(new Runnable() { @Override public void run() { waiting = false; gl.requestRender(); } }, 90);
+    }
 
     @Override public void tile(final int i, final Bitmap b) {
         ui.post(new Runnable() { @Override public void run() { hud.tiles[i] = b; view.invalidate(); } });
