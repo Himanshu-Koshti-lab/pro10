@@ -7,7 +7,7 @@ Made for the Galaxy S24 Ultra; needs Android 10 or later.
 
 **Install:** download [`release/Pro10-Camera.apk`](release/Pro10-Camera.apk) on the phone and open it.
 
-> Version 2.0 has been tested on an Android 17 emulator, not yet on a real phone. It is signed with a new key: uninstall 1.0 before you install it. Your photos stay in the Gallery.
+> Version 2.1 has been tested on an Android 17 emulator, not yet on a real phone. It installs over 2.0. If you still have 1.0, uninstall that first, because it was signed with another key. Your photos stay in the Gallery.
 
 ## What it does
 
@@ -46,7 +46,7 @@ The result is `out/Pro10-Camera.apk`. The signing key, `pro10.keystore`, is not 
 - `assets/draw.bin`: the anime drawing model, converted by `tools/convert_draw.py` from [animegan2-pytorch](https://github.com/bryandlee/animegan2-pytorch) (`face_paint_512_v2`, MIT License). `Painter.java` runs it with the shader `net.frag`.
 - `test/`: desktop tests that run the app's code against stand-ins for Android
 
-The photos in the preview are from Unsplash, by [Rachel Davis](https://unsplash.com/photos/tn2rBnvIl9I), [Andrew Coelho](https://unsplash.com/photos/VB-w_3dnyvI) and [Matthew Wiebe](https://unsplash.com/photos/2Ts5HnA67k8).
+The photos in the preview are from Unsplash, by [Roberto Nickson](https://unsplash.com/photos/7BjmDICVloE), [Andrew Coelho](https://unsplash.com/photos/VB-w_3dnyvI) and [Matthew Wiebe](https://unsplash.com/photos/2Ts5HnA67k8).
 
 ## Licences of the models
 
